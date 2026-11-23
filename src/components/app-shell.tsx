@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <div className="flex items-center gap-2">
-            <a href={PORTAL_URL} className="inline-flex h-9 items-center gap-2 rounded-md px-2 text-xs text-cyan-100 transition hover:bg-cyan-300/10 hover:text-cyan-200" title="Voltar ao All-in-One Football Ecosystem">
+            <a href={PORTAL_URL} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md px-2 text-xs text-cyan-100 transition hover:bg-cyan-300/10 hover:text-cyan-200" title="Abrir o All-in-One Football Ecosystem fora desta aplicação">
               <ArrowLeft size={16} /> <span className="hidden xl:inline">All-in-One</span>
             </a>
             <PwaInstallButton />
