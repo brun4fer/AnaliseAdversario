@@ -5,11 +5,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, CheckSquare, ChevronsRight, Download, FileVideo, Link2, ListVideo, Loader2, Pause, Pencil, Play, RotateCcw, Square, Trash2, X } from "lucide-react";
 import { BroadcastScoreboard } from "@/components/broadcast-scoreboard";
 import { MomentEditDialog } from "@/components/moment-edit-dialog";
+import { SubmomentEditDialog } from "@/components/submoment-edit-dialog";
 import { OutcomeButtons } from "@/components/outcome-buttons";
 import { Badge, Button, FieldLabel, Panel, Select, TextInput } from "@/components/ui";
 import { useVideoKeyboardSeek, VideoFullscreenButton } from "@/components/video-controls";
 import { useSoundPreference, VideoAudioToggle } from "@/components/video-audio-toggle";
-import type { MatchAnalysisRecord, MatchDetail, MatchSummary, MomentRecord, SettingsPayload, UpdateMomentInput } from "@/lib/domain";
+import type { MatchAnalysisRecord, MatchDetail, MatchSummary, MomentRecord, SettingsPayload, SubMomentRecord, UpdateMomentInput, UpdateSubMomentInput } from "@/lib/domain";
 import { canonicalOutcome, displayMoment, shortcutSourceTypeId } from "@/lib/analysis-perspective";
 import { type ExportDirectory, isExportPickerCancellation, pickExportDirectory, pickExportVideoFile, writeBlobToDirectory } from "@/lib/export-directory";
 import { apiFetch } from "@/lib/http";
@@ -57,6 +58,7 @@ export function ReportsClient() {
   const [checkingVideos, setCheckingVideos] = useState(false);
   const [videoPreparationError, setVideoPreparationError] = useState<string | null>(null);
   const [editingClip, setEditingClip] = useState<ReportClip | null>(null);
+  const [editingSubmoment, setEditingSubmoment] = useState<{ clip: ReportClip; submoment: SubMomentRecord } | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -177,6 +179,30 @@ export function ReportsClient() {
     })));
     setEditingClip(null);
     setNotice("Moment updated successfully.");
+  }
+
+  async function updateReportSubmoment(clip: ReportClip, id: string, input: UpdateSubMomentInput) {
+    const saved = await apiFetch<SubMomentRecord>(`/api/submoments/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+    const currentClip = playing ? clips[playing.index] : undefined;
+    const currentKey = currentClip ? reportClipKey(currentClip) : null;
+    const visibleAfterSave = clips.filter((item) => {
+      if (!subMomentTypeId || item.moment.id !== clip.moment.id) return true;
+      return item.moment.subMoments.some((sub) => (sub.id === saved.id ? saved.subMomentTypeId : sub.subMomentTypeId) === subMomentTypeId);
+    });
+    if (currentKey) {
+      const newIndex = visibleAfterSave.findIndex((item) => reportClipKey(item) === currentKey);
+      if (newIndex < 0) clearReportPlayback();
+      else setPlaying((current) => current ? { ...current, index: newIndex } : null);
+    }
+    setDetails((current) => current.map((match) => match.id !== clip.match.id ? match : {
+      ...match,
+      moments: match.moments.map((moment) => moment.id !== clip.moment.id ? moment : {
+        ...moment,
+        subMoments: moment.subMoments.map((sub) => sub.id === saved.id ? saved : sub).sort((a, b) => (a.timeSeconds ?? 0) - (b.timeSeconds ?? 0)),
+      }),
+    }));
+    setEditingSubmoment(null);
+    setNotice("Submoment updated successfully.");
   }
 
   async function toggleReportOutcome(clip: ReportClip, outcome: "positive" | "negative") {
@@ -435,6 +461,18 @@ export function ReportsClient() {
     finally { pendingExportDirectoryRef.current = null; setExporting(false); setExportStatus(""); }
   }
 
+  const submomentTypes = editingSubmoment && settings ? getSubMomentTypesForMoment(settings.subMomentTypes, editingSubmoment.clip.moment.momentType) : [];
+  const submomentDialog = editingSubmoment && settings ? <SubmomentEditDialog
+    key={editingSubmoment.submoment.id}
+    submoment={editingSubmoment.submoment}
+    submomentTypes={submomentTypes.some((type) => type.id === editingSubmoment.submoment.subMomentTypeId) ? submomentTypes : [editingSubmoment.submoment.subMomentType, ...submomentTypes]}
+    momentStart={editingSubmoment.clip.moment.startTimeSeconds}
+    momentEnd={editingSubmoment.clip.moment.endTimeSeconds}
+    currentTime={playing && clips[playing.index] && reportClipKey(clips[playing.index]) === reportClipKey(editingSubmoment.clip) ? currentTime : undefined}
+    onSave={(id, input) => updateReportSubmoment(editingSubmoment.clip, id, input)}
+    onClose={() => setEditingSubmoment(null)}
+  /> : null;
+
   if (loading) return <div className="h-[70vh] animate-pulse rounded-lg bg-white/[.04]" />;
   return <div className="space-y-5">
     <header><p className="text-xs uppercase tracking-[.24em] text-cyan-200/80">Aggregated analysis</p><h1 className="mt-2 text-3xl font-semibold text-white">Match reports</h1><p className="mt-2 text-sm text-slate-400">Select matches, find clips, then play or export the results.</p></header>
@@ -463,13 +501,15 @@ export function ReportsClient() {
               <div className="mt-2 min-w-0 border-t border-white/[.06] pt-2"><p className="truncate text-sm text-white">{clips[playing.index].match.title} · Analysing: {clips[playing.index].analysis.analysedTeamName}</p><p className="text-xs text-slate-500">Clip {playing.index + 1} of {clips.length} · {clips[playing.index].moment.momentType.name}</p></div>
             </div>
           </Panel>
-          <div className="report-clip-list relative min-h-48 lg:min-h-0"><Panel className="divide-y divide-white/[.06] overflow-y-auto lg:absolute lg:inset-0"><div className="sticky top-0 z-10 border-b border-white/10 bg-pitch-950 px-3 py-2 text-xs uppercase tracking-[.18em] text-slate-500">Clips ({clips.length})</div>{clips.map((clip, index) => <ReportClipRow key={reportClipKey(clip)} clip={clip} active={playing?.index === index} selected={selectedClipIds.includes(reportClipKey(clip))} compact onSelect={() => toggleClip(reportClipKey(clip))} onPlay={() => { setContinuous(false); void openClip(index, true); }} onOutcome={(outcome) => void toggleReportOutcome(clip, outcome)} onEdit={() => setEditingClip(clip)} onDelete={() => void deleteReportMoment(clip)} />)}</Panel></div>
+          <div className="report-clip-list relative min-h-48 lg:min-h-0"><Panel className="divide-y divide-white/[.06] overflow-y-auto lg:absolute lg:inset-0"><div className="sticky top-0 z-10 border-b border-white/10 bg-pitch-950 px-3 py-2 text-xs uppercase tracking-[.18em] text-slate-500">Clips ({clips.length})</div>{clips.map((clip, index) => <ReportClipRow key={reportClipKey(clip)} clip={clip} active={playing?.index === index} selected={selectedClipIds.includes(reportClipKey(clip))} compact onSelect={() => toggleClip(reportClipKey(clip))} onPlay={() => { setContinuous(false); void openClip(index, true); }} onOutcome={(outcome) => void toggleReportOutcome(clip, outcome)} onEdit={() => setEditingClip(clip)} onEditSubmoment={(submoment) => { stopPlayback(); setEditingSubmoment({ clip, submoment }); }} onDelete={() => void deleteReportMoment(clip)} />)}</Panel></div>
           {editingClip && settings ? <MomentEditDialog moment={editingClip.moment} momentTypes={settings.momentTypes} duration={editingClip.match.video?.durationSeconds || 0} onSave={(_momentId, input) => updateReportMoment(editingClip, input)} onClose={() => setEditingClip(null)} /> : null}
-        </div> : <Panel className="divide-y divide-white/[.06] overflow-hidden">{clips.length === 0 ? <div className="flex flex-col items-center p-10 text-center"><FileVideo className="text-slate-600" size={42} /><p className="mt-3 text-sm text-slate-400">Select at least one saved analysis to display clips.</p></div> : clips.map((clip, index) => <ReportClipRow key={reportClipKey(clip)} clip={clip} active={false} selected={selectedClipIds.includes(reportClipKey(clip))} onSelect={() => toggleClip(reportClipKey(clip))} onPlay={() => { setContinuous(false); void openClip(index, true); }} onOutcome={(outcome) => void toggleReportOutcome(clip, outcome)} onEdit={() => setEditingClip(clip)} onDelete={() => void deleteReportMoment(clip)} />)}</Panel>}
+          {submomentDialog}
+        </div> : <Panel className="divide-y divide-white/[.06] overflow-hidden">{clips.length === 0 ? <div className="flex flex-col items-center p-10 text-center"><FileVideo className="text-slate-600" size={42} /><p className="mt-3 text-sm text-slate-400">Select at least one saved analysis to display clips.</p></div> : clips.map((clip, index) => <ReportClipRow key={reportClipKey(clip)} clip={clip} active={false} selected={selectedClipIds.includes(reportClipKey(clip))} onSelect={() => toggleClip(reportClipKey(clip))} onPlay={() => { setContinuous(false); void openClip(index, true); }} onOutcome={(outcome) => void toggleReportOutcome(clip, outcome)} onEdit={() => setEditingClip(clip)} onEditSubmoment={(submoment) => { stopPlayback(); setEditingSubmoment({ clip, submoment }); }} onDelete={() => void deleteReportMoment(clip)} />)}</Panel>}
       </div>
     </div>
     {pendingOperation && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"><Panel className="max-h-[90vh] w-full max-w-2xl overflow-y-auto border-cyan-300/30 bg-pitch-950 shadow-2xl"><div className="flex items-start justify-between gap-4 border-b border-white/10 p-5"><div><p className="text-xs uppercase tracking-[.2em] text-cyan-200/80">Prepare {pendingOperation === "play" ? "playback" : "export"}</p><h2 className="mt-2 text-xl font-semibold text-white">Add missing videos</h2><p className="mt-2 text-sm text-slate-400">The action starts automatically as soon as all videos are available.</p></div><Button size="icon" variant="ghost" aria-label="Close" onClick={() => { pendingExportDirectoryRef.current = null; setPendingOperation(null); setMissingVideos([]); }}><X size={17} /></Button></div><div className="p-5"><label className="mb-4 flex cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-cyan-300/35 bg-cyan-300/[.06] p-4 text-sm font-medium text-cyan-100 hover:bg-cyan-300/10"><CheckSquare size={17} />Select multiple videos<input type="file" accept="video/*" multiple className="hidden" onChange={(event) => void addSeveralVideos(event.target.files)} /></label>{videoPreparationError && <div className="mb-4 rounded-md border border-amber-300/30 bg-amber-500/10 p-3 text-sm text-amber-100">{videoPreparationError}</div>}<div className="space-y-2">{missingVideos.map((match) => <div key={match.id} className="flex flex-col gap-3 rounded-md border border-white/10 bg-white/[.035] p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate text-sm font-medium text-white">{match.title}</p><p className="mt-1 truncate text-xs text-slate-500">Expected: {match.video?.fileName || "video for this match"}</p></div><label className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[.06] px-3 text-sm text-slate-100 hover:bg-white/[.1]"><FileVideo size={15} />Select video<input type="file" accept="video/*" className="hidden" onChange={(event) => void addVideo(match, event.target.files?.[0])} /></label></div>)}</div></div></Panel></div>}
     {editingClip && settings && !playing ? <MomentEditDialog moment={editingClip.moment} momentTypes={settings.momentTypes} duration={editingClip.match.video?.durationSeconds || 0} onSave={(_momentId, input) => updateReportMoment(editingClip, input)} onClose={() => setEditingClip(null)} /> : null}
+    {!playing ? submomentDialog : null}
   </div>;
 }
 
@@ -482,6 +522,7 @@ function ReportClipRow({
   onPlay,
   onOutcome,
   onEdit,
+  onEditSubmoment,
   onDelete,
 }: {
   clip: ReportClip;
@@ -492,6 +533,7 @@ function ReportClipRow({
   onPlay: () => void;
   onOutcome: (outcome: "positive" | "negative") => void;
   onEdit: () => void;
+  onEditSubmoment: (submoment: SubMomentRecord) => void;
   onDelete: () => void;
 }) {
   return (
@@ -512,6 +554,13 @@ function ReportClipRow({
         <Button size="sm" variant="secondary" className="h-7" onClick={onEdit}><Pencil size={12} />Edit</Button>
         <Button size="sm" variant="danger" className="h-7" onClick={onDelete}><Trash2 size={12} />Delete</Button>
       </div>
+      {clip.moment.subMoments.length > 0 ? <details className="border-t border-white/[.06] px-3 pb-2 text-xs">
+        <summary className="cursor-pointer py-2 text-slate-400 hover:text-white">Submoments ({clip.moment.subMoments.length})</summary>
+        {clip.moment.subMoments.map((submoment) => <div key={submoment.id} className="flex items-center justify-between gap-2 border-t border-white/[.06] py-2">
+          <span className="min-w-0 text-slate-200"><span className="block truncate">{submoment.subMomentType.name}</span><span className="font-mono text-slate-500">{submoment.timeSeconds === null ? "—" : formatPreciseTime(submoment.timeSeconds)}</span></span>
+          <Button size="sm" variant="secondary" className="h-7 shrink-0" onClick={() => onEditSubmoment(submoment)} aria-label={`Edit submoment ${submoment.subMomentType.name}`}><Pencil size={12} />Edit</Button>
+        </div>)}
+      </details> : null}
     </div>
   );
 }
