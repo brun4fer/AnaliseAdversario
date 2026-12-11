@@ -38,7 +38,7 @@ export async function POST(request: Request) {
         mustChangePassword: false,
       },
     });
-    const token = createSessionToken({ userId: user.id, username, mustChangePassword: false });
+    const token = createSessionToken({ userId: user.id, username, mustChangePassword: false, sessionVersion: user.sessionVersion });
     (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions);
     return Response.json({ username }, { status: 201 });
   } catch (error) {

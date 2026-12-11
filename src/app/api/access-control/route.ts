@@ -18,7 +18,7 @@ function updateFor(area: AccessArea, hash: string) {
   }
 }
 async function setAccessCookie(account: Account, access: AccessState) {
-  (await cookies()).set(SESSION_COOKIE, createSessionToken({ userId: account.user.id, username: account.user.username || "", mustChangePassword: account.user.mustChangePassword, access }), sessionCookieOptions);
+  (await cookies()).set(SESSION_COOKIE, createSessionToken({ userId: account.user.id, username: account.user.username || "", mustChangePassword: account.user.mustChangePassword, sessionVersion: account.user.sessionVersion, access }), sessionCookieOptions);
 }
 function response(account: Account, access: AccessState) {
   const globalUnlocked = access.globalVersion === account.user.globalAccessPasswordVersion;

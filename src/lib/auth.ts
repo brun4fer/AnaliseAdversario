@@ -2,6 +2,7 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import { accessAreaDetails, areaPasswordsEnabled, globalAccessDefaultPassword, type AccessArea } from "@/lib/access-areas";
+import { validAccountSession } from "@/lib/session-version";
 
 export const SESSION_COOKIE = "analise_session";
 const temporaryUsers = [
@@ -47,7 +48,12 @@ export class AreaAccessError extends Error {
   constructor(message = "Enter the password for this area to continue.") { super(message); this.name = "AreaAccessError"; }
 }
 
-export type SessionPayload = { userId: string; username: string; mustChangePassword: boolean; access?: { globalVersion?: number; areaVersions?: Partial<Record<AccessArea, number>> }; exp: number };
+export type SessionPayload = { userId: string; username: string; mustChangePassword: boolean; sessionVersion?: number; access?: { globalVersion?: number; areaVersions?: Partial<Record<AccessArea, number>> }; exp: number };
+
+export class SessionError extends Error {
+  status = 401;
+  constructor() { super("Invalid or expired session."); this.name = "SessionError"; }
+}
 
 export function createSessionToken(payload: Omit<SessionPayload, "exp">) {
   const data = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })).toString("base64url");
@@ -68,9 +74,7 @@ export function readSessionToken(token?: string | null): SessionPayload | null {
 }
 
 export async function requireCurrentUserId() {
-  const session = readSessionToken((await cookies()).get(SESSION_COOKIE)?.value);
-  if (!session) throw new Error("Invalid or expired session.");
-  return session.userId;
+  return (await requireCurrentAccount()).user.id;
 }
 
 export async function currentSession() {
@@ -79,9 +83,9 @@ export async function currentSession() {
 
 export async function requireCurrentAccount() {
   const session = await currentSession();
-  if (!session) throw new Error("Invalid or expired session.");
+  if (!session) throw new SessionError();
   const user = await prisma.user.findUnique({ where: { id: session.userId } });
-  if (!user) throw new Error("The signed-in user no longer exists.");
+  if (!user || !validAccountSession(session, user)) throw new SessionError();
   return { user, session };
 }
 

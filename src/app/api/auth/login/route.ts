@@ -7,7 +7,7 @@ export async function POST(request: Request) {
   await ensureInitialUsers();
   const user = await prisma.user.findFirst({ where: { username: { equals: body.username?.trim() || "", mode: "insensitive" } } });
   if (!user?.username || !user.passwordHash || !body.password || !verifyPassword(body.password, user.passwordHash)) return Response.json({ error: "Invalid username or password." }, { status: 401 });
-  const token = createSessionToken({ userId: user.id, username: user.username, mustChangePassword: user.mustChangePassword });
+  const token = createSessionToken({ userId: user.id, username: user.username, mustChangePassword: user.mustChangePassword, sessionVersion: user.sessionVersion });
   (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions);
   return Response.json({ username: user.username, mustChangePassword: user.mustChangePassword });
 }

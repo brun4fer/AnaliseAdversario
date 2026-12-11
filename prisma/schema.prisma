@@ -14,6 +14,7 @@ model User {
   username  String?  @unique
   passwordHash String?
   mustChangePassword Boolean @default(true)
+  sessionVersion Int @default(0)
   globalAccessPasswordHash String?
   globalAccessPasswordVersion Int @default(0)
   dashboardAccessPasswordHash String?

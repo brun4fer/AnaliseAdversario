@@ -10,7 +10,6 @@ import { ManagementAccessDialog } from "@/components/management-access-dialog";
 import { LanguageSwitcher, useLanguage } from "@/components/language-provider";
 import { PwaInstallButton } from "@/components/pwa-install-button";
 import { accessAreaForPath, type AccessArea } from "@/lib/access-areas";
-import { apiFetch } from "@/lib/http";
 import { cn } from "@/lib/cn";
 import { APP_NAME } from "@/lib/taxonomy";
 
@@ -36,7 +35,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isPublic = pathname === "/login" || pathname === "/register" || pathname === "/change-password";
   useEffect(() => {
     if (isPublic) return;
-    apiFetch<Account>("/api/account").then((next) => { setAccount(next); if (!unlocked(next, currentArea)) setPendingArea(currentArea); }).catch(() => undefined);
+    void fetch("/api/account", { cache: "no-store" }).then(async (response) => {
+      if (response.status === 401) {
+        await fetch("/api/auth/logout", { method: "POST" });
+        window.location.assign("/login");
+        return;
+      }
+      if (!response.ok) return;
+      const next = await response.json() as Account;
+      setAccount(next); if (!unlocked(next, currentArea)) setPendingArea(currentArea);
+    }).catch(() => undefined);
   }, [currentArea, isPublic]);
   const pageAlreadyHasBackButton = pathname === "/matches/new" || /^\/matches\/[^/]+\/edit$/.test(pathname) || pathname.startsWith("/analysis/");
   if (isPublic) return <main className="min-h-screen"><div className="fixed right-4 top-4 z-50"><LanguageSwitcher/></div>{children}</main>;
