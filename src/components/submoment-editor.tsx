@@ -12,7 +12,7 @@ import { Badge, Button, FieldLabel, Panel, Select, TextInput } from "@/component
 import { useVideoKeyboardSeek, VideoFullscreenButton } from "@/components/video-controls";
 import { useSoundPreference, VideoAudioToggle } from "@/components/video-audio-toggle";
 import { cn } from "@/lib/cn";
-import { canonicalOutcome, displayMomentType, displayOutcome, perspectiveMomentTypeChoices, perspectiveQuery, type AnalysisPerspective } from "@/lib/analysis-perspective";
+import { canonicalOutcome, displayMomentType, displayOutcome, filterMomentSubMoments, perspectiveMomentTypeChoices, perspectiveQuery, type AnalysisPerspective } from "@/lib/analysis-perspective";
 import type { MatchDetail, MomentRecord, SettingsPayload, SubMomentRecord, SubMomentTypeRecord, UpdateMomentInput, UpdateSubMomentInput } from "@/lib/domain";
 import { apiFetch } from "@/lib/http";
 import { getRememberedMatchVideo, rememberMatchVideo } from "@/lib/local-video-store";
@@ -69,7 +69,7 @@ export function SubmomentEditor({ matchId, perspective }: { matchId: string; per
   const videoUpdatedAt = match?.video?.updatedAt;
 
   useEffect(() => {
-    Promise.all([apiFetch<MatchDetail>(`/api/matches/${matchId}`), apiFetch<SettingsPayload>("/api/settings")])
+    Promise.all([apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`), apiFetch<SettingsPayload>("/api/settings")])
       .then(([matchData, settingsData]) => { const firstTypeId = perspectiveMomentTypeChoices(settingsData.momentTypes, perspective)[0]?.id || ""; setMatch(matchData); setSettings(settingsData); setFilterId(firstTypeId); setSelectedId(matchData.moments.find((moment) => moment.momentTypeId === firstTypeId)?.id || null); })
       .catch((err: Error) => setError(err.message));
   }, [matchId, perspective]);
@@ -152,7 +152,7 @@ export function SubmomentEditor({ matchId, perspective }: { matchId: string; per
     const saved = await apiFetch<MomentRecord>(`/api/moments/${momentId}`, { method: "PATCH", body: JSON.stringify(input) });
     setMatch((current) => current ? {
       ...current,
-      moments: current.moments.map((moment) => moment.id === saved.id ? saved : moment),
+      moments: current.moments.map((moment) => moment.id === saved.id ? filterMomentSubMoments(saved, perspective) : moment),
     } : current);
     if (saved.momentTypeId !== filterId) {
       const next = match?.moments.find((moment) => moment.id !== saved.id && moment.momentTypeId === filterId);
@@ -248,7 +248,7 @@ export function SubmomentEditor({ matchId, perspective }: { matchId: string; per
     if (!selectedMoment || !pendingType) return;
     setSaving(true); setError(null);
     try {
-      const saved = await apiFetch<SubMomentRecord>(`/api/moments/${selectedMoment.id}/submoments`, { method: "POST", body: JSON.stringify({ subMomentTypeId: pendingType.id, timeSeconds: Math.min(selectedMoment.endTimeSeconds, Math.max(selectedMoment.startTimeSeconds, currentTime)), fieldX: null, fieldY: null, goalX: null, goalY: null }) });
+      const saved = await apiFetch<SubMomentRecord>(`/api/moments/${selectedMoment.id}/submoments`, { method: "POST", body: JSON.stringify({ perspective, subMomentTypeId: pendingType.id, timeSeconds: Math.min(selectedMoment.endTimeSeconds, Math.max(selectedMoment.startTimeSeconds, currentTime)), fieldX: null, fieldY: null, goalX: null, goalY: null }) });
       setMatch((current) => current ? { ...current, moments: current.moments.map((moment) => moment.id === selectedMoment.id ? { ...moment, subMoments: [...moment.subMoments, saved] } : moment) } : current);
       setPendingType(null);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not save the submoment."); }
@@ -332,7 +332,7 @@ export function SubmomentEditor({ matchId, perspective }: { matchId: string; per
         setUploadProgress(progress);
         setError(`${detail} ${Math.round(progress * 100)}%`);
       }, controller.signal);
-      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}`)]);
+      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`)]);
       setSourceUrl(remote.url);
       setMatch(savedMatch);
       setError(result.resumed ? "Video upload resumed and completed successfully." : "Video stored securely in Cloudflare R2.");
@@ -366,7 +366,7 @@ export function SubmomentEditor({ matchId, perspective }: { matchId: string; per
     setCloudError(null);
     try {
       await attachCloudVideo(matchId, asset.id);
-      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}`)]);
+      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`)]);
       if (sourceUrl?.startsWith("blob:")) URL.revokeObjectURL(sourceUrl);
       setSourceUrl(remote.url);
       setMatch(savedMatch);

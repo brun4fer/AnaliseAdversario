@@ -351,6 +351,7 @@ function mapSubMoment(subMoment: PrismaSubMomentWithType): SubMomentRecord {
   return {
     id: subMoment.id,
     momentId: subMoment.momentId,
+    perspective: subMoment.perspective === "team" ? "team" : "opponent",
     subMomentTypeId: subMoment.subMomentTypeId,
     timeSeconds: subMoment.timeSeconds,
     fieldX: subMoment.fieldX,
@@ -1234,6 +1235,7 @@ export async function createSubMoment(input: CreateSubMomentInput): Promise<SubM
     const subMoment = await prisma.subMoment.create({
       data: {
         momentId: input.momentId,
+        perspective: input.perspective === "team" ? "team" : "opponent",
         subMomentTypeId: input.subMomentTypeId,
         timeSeconds: input.timeSeconds ?? null,
         fieldX: input.fieldX ?? null,
@@ -1258,6 +1260,7 @@ export async function createSubMoment(input: CreateSubMomentInput): Promise<SubM
   const subMoment: MemorySubMoment = {
     id: id(),
     momentId: input.momentId,
+    perspective: input.perspective === "team" ? "team" : "opponent",
     subMomentTypeId: input.subMomentTypeId,
     timeSeconds: input.timeSeconds ?? null,
     fieldX: input.fieldX ?? null,

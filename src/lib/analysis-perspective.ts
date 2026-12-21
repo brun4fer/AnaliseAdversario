@@ -80,6 +80,7 @@ export function displayMoment(
   allTypes: MomentTypeRecord[],
   perspective: AnalysisPerspective,
 ): MomentRecord {
+  moment = filterMomentSubMoments(moment, perspective);
   if (!isReversedPerspective(perspective)) return moment;
   const momentType = displayMomentType(moment.momentType, allTypes, perspective);
   return {
@@ -92,4 +93,8 @@ export function displayMoment(
       outcome: displayOutcome(subMoment.outcome, perspective),
     })),
   };
+}
+
+export function filterMomentSubMoments(moment: MomentRecord, perspective: AnalysisPerspective): MomentRecord {
+  return { ...moment, subMoments: moment.subMoments.filter((sub) => (sub.perspective ?? "opponent") === perspective) };
 }

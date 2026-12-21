@@ -107,6 +107,7 @@ export type SubMomentTypeRecord = {
 export type SubMomentRecord = {
   id: Id;
   momentId: Id;
+  perspective: "opponent" | "team";
   subMomentTypeId: Id;
   timeSeconds: number | null;
   fieldX: number | null;
@@ -203,6 +204,7 @@ export type UpdateMomentInput = Partial<Omit<CreateMomentInput, "matchId">>;
 
 export type CreateSubMomentInput = {
   momentId: Id;
+  perspective?: "opponent" | "team";
   subMomentTypeId: Id;
   timeSeconds?: number | null;
   fieldX?: number | null;
@@ -213,7 +215,7 @@ export type CreateSubMomentInput = {
   outcome?: "positive" | "negative" | null;
 };
 
-export type UpdateSubMomentInput = Partial<Omit<CreateSubMomentInput, "momentId">>;
+export type UpdateSubMomentInput = Partial<Omit<CreateSubMomentInput, "momentId" | "perspective">>;
 
 export type SettingsPayload = {
   momentTypes: MomentTypeRecord[];

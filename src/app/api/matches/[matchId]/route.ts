@@ -2,12 +2,13 @@ import { handleRouteError, noContent, ok, readJson } from "@/lib/api-response";
 import { deleteMatch, getMatchDetail, updateMatch } from "@/lib/data-store";
 import type { UpdateMatchInput } from "@/lib/domain";
 import { requireAreaUser } from "@/lib/auth";
+import { filterMomentSubMoments, normalizeAnalysisPerspective } from "@/lib/analysis-perspective";
 
 type Context = {
   params: Promise<{ matchId: string }>;
 };
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   try {
     await requireAreaUser(["dashboard", "reports", "analysis"]);
     const { matchId } = await context.params;
@@ -15,7 +16,8 @@ export async function GET(_request: Request, context: Context) {
     if (!match) {
       return Response.json({ error: "Match not found." }, { status: 404 });
     }
-    return ok(match);
+    const perspective = new URL(request.url).searchParams.get("perspective");
+    return ok(perspective ? { ...match, moments: match.moments.map((moment) => filterMomentSubMoments(moment, normalizeAnalysisPerspective(perspective))) } : match);
   } catch (error) {
     return handleRouteError(error);
   }

@@ -262,6 +262,7 @@ model SubMoment {
   id              String   @id @default(cuid())
   momentId        String
   subMomentTypeId String
+  perspective     String   @default("opponent")
   timeSeconds     Float?
   fieldX          Float?
   fieldY          Float?
@@ -276,6 +277,7 @@ model SubMoment {
   subMomentType SubMomentType @relation(fields: [subMomentTypeId], references: [id])
 
   @@index([momentId])
+  @@index([momentId, perspective])
   @@index([subMomentTypeId])
 }
 

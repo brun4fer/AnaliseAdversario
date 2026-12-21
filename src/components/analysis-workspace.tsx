@@ -46,6 +46,7 @@ import {
   displayOutcome,
   perspectiveMomentTypeChoices,
   perspectiveQuery,
+  filterMomentSubMoments,
   shortcutSourceTypeId,
   type AnalysisPerspective,
 } from "@/lib/analysis-perspective";
@@ -156,7 +157,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
     let active = true;
     setLoading(true);
     setError(null);
-    Promise.all([apiFetch<MatchDetail>(`/api/matches/${matchId}`), apiFetch<SettingsPayload>("/api/settings")])
+    Promise.all([apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`), apiFetch<SettingsPayload>("/api/settings")])
       .then(async ([matchPayload, settingsPayload]) => {
         if (!active) return;
         setMatch(matchPayload);
@@ -174,7 +175,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
       .catch((err: Error) => { if (active) setError(err.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [matchId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchId, perspective]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
   useEffect(() => {
@@ -293,6 +294,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
   );
 
   const upsertMomentInState = useCallback((moment: MomentRecord) => {
+    moment = filterMomentSubMoments(moment, perspective);
     setMatch((current) => {
       if (!current) {
         return current;
@@ -309,7 +311,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
         moments: moments.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds),
       };
     });
-  }, []);
+  }, [perspective]);
 
   const createMoment = useCallback(
     async (momentType: MomentTypeRecord, start: number, end: number, queuedSubMoments: ActiveSubMoment[] = []) => {
@@ -340,6 +342,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
             method: "POST",
             body: JSON.stringify({
               subMomentTypeId: subMoment.subMomentTypeId,
+              perspective,
               timeSeconds: subMoment.timeSeconds,
               fieldX: null,
               fieldY: null,
@@ -369,7 +372,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
       );
       return completedMoment;
     },
-    [match, upsertMomentInState],
+    [match, perspective, upsertMomentInState],
   );
 
   const updateMoment = useCallback(async (momentId: string, input: UpdateMomentInput) => {
@@ -510,7 +513,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
   const handleAddSubMoment = useCallback(async (input: CreateSubMomentInput) => {
     const saved = await apiFetch<SubMomentRecord>(`/api/moments/${input.momentId}/submoments`, {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, perspective }),
     });
 
     setMatch((current) => {
@@ -531,7 +534,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
     });
     setSelectedSubMomentId(saved.id);
     setNotice("Submoment saved.");
-  }, []);
+  }, [perspective]);
 
   const handleQuickAddSubMoment = useCallback(
     async (subMomentType: SubMomentTypeRecord) => {
@@ -670,7 +673,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
         setUploadProgress(progress);
         setNotice(`${detail} ${Math.round(progress * 100)}%`);
       }, controller.signal);
-      const savedMatch = await apiFetch<MatchDetail>(`/api/matches/${matchId}`);
+      const savedMatch = await apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`);
       setMatch(savedMatch);
       setNotice(result.resumed ? "Video upload resumed and completed successfully." : "Video stored securely in Cloudflare R2.");
       if (savedMatch.moments.length > 0) setResumePrompt(true);
@@ -704,7 +707,7 @@ export function AnalysisWorkspace({ matchId, perspective }: { matchId: string; p
     setCloudError(null);
     try {
       await attachCloudVideo(matchId, asset.id);
-      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}`)]);
+      const [remote, savedMatch] = await Promise.all([getRemoteVideoUrl(matchId, "analysis"), apiFetch<MatchDetail>(`/api/matches/${matchId}?${perspectiveQuery(perspective)}`)]);
       player.loadUrl(remote.url);
       setMatch(savedMatch);
       setCloudLibraryOpen(false);
