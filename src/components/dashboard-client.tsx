@@ -54,7 +54,7 @@ export function DashboardClient() {
   );
 
   useEffect(() => {
-    apiFetch<MatchSummary[]>("/api/matches")
+    apiFetch<MatchSummary[]>("/api/matches?view=summary")
       .then(setMatches)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mapInBatches, missingDefaultShortcuts, runSingleFlight } from "@/lib/default-bootstrap";
 import type {
   Match,
   MatchAnalysis,
@@ -86,6 +87,7 @@ const globalForStore = globalThis as unknown as {
   memoryStore?: MemoryStore;
   databaseDefaultsReadyFor?: Set<string>;
   databaseDefaultsVersion?: string;
+  databaseDefaultsPending?: Map<string, Promise<void>>;
 };
 
 const databaseDefaultsVersion = "2026-07-english-defaults";
@@ -163,65 +165,36 @@ function shouldUseDatabase() {
 }
 
 async function ensureDatabaseDefaults(ownerId: string) {
-  if (
-    !shouldUseDatabase() ||
-    (globalForStore.databaseDefaultsReadyFor?.has(ownerId) && globalForStore.databaseDefaultsVersion === databaseDefaultsVersion)
-  ) {
-    return;
+  if (!shouldUseDatabase()) return;
+  if (globalForStore.databaseDefaultsVersion !== databaseDefaultsVersion) {
+    globalForStore.databaseDefaultsReadyFor = new Set();
+    globalForStore.databaseDefaultsVersion = databaseDefaultsVersion;
   }
-
-  const savedMomentTypes: MomentTypeRecord[] = [];
-
-  for (const type of defaultMomentTypes) {
-    const saved = await prisma.momentType.upsert({
+  if (globalForStore.databaseDefaultsReadyFor?.has(ownerId)) return;
+  globalForStore.databaseDefaultsPending ??= new Map();
+  await runSingleFlight(globalForStore.databaseDefaultsPending, `${databaseDefaultsVersion}:${ownerId}`, async () => {
+    const savedMomentTypes = await mapInBatches(defaultMomentTypes, 4, async (type) => mapMomentType(await prisma.momentType.upsert({
       where: { ownerId_code: { ownerId, code: type.code } },
-      update: {
-        name: type.name,
-        color: type.color,
-        defaultShortcut: type.defaultShortcut,
-      },
-      create: {
-        id: `${ownerId}-${type.id}`,
-        ownerId,
-        name: type.name,
-        code: type.code,
-        color: type.color,
-        defaultShortcut: type.defaultShortcut,
-      },
-    });
-    savedMomentTypes.push(mapMomentType(saved));
-  }
+      update: { name: type.name, color: type.color, defaultShortcut: type.defaultShortcut },
+      create: { id: `${ownerId}-${type.id}`, ownerId, name: type.name, code: type.code, color: type.color, defaultShortcut: type.defaultShortcut },
+    })));
 
-  for (const type of defaultSubMomentTypes) {
-    await prisma.subMomentType.upsert({
+    await mapInBatches(defaultSubMomentTypes, 4, (type) => prisma.subMomentType.upsert({
       where: { ownerId_code: { ownerId, code: type.code } },
-      update: {
-        name: type.name,
-        requiresFieldLocation: type.requiresFieldLocation,
-        requiresGoalLocation: type.requiresGoalLocation,
-      },
-      create: {
-        id: `${ownerId}-${type.id}`,
-        ownerId,
-        name: type.name,
-        code: type.code,
-        sortOrder: type.sortOrder,
-        requiresFieldLocation: type.requiresFieldLocation,
-        requiresGoalLocation: type.requiresGoalLocation,
-      },
+      update: { name: type.name, requiresFieldLocation: type.requiresFieldLocation, requiresGoalLocation: type.requiresGoalLocation },
+      create: { id: `${ownerId}-${type.id}`, ownerId, name: type.name, code: type.code, sortOrder: type.sortOrder, requiresFieldLocation: type.requiresFieldLocation, requiresGoalLocation: type.requiresGoalLocation },
+    }));
+
+    await deleteUnusedLegacySubMomentTypes();
+    const defaults = buildDefaultShortcuts(savedMomentTypes);
+    const existing = await prisma.shortcutSetting.findMany({ where: { ownerId }, select: { actionType: true, targetType: true, targetId: true } });
+    const missing = missingDefaultShortcuts(defaults, existing);
+    if (missing.length) await prisma.shortcutSetting.createMany({
+      data: missing.map((shortcut) => ({ id: `${ownerId}-${shortcut.id}`, ownerId, actionType: shortcut.actionType, targetType: shortcut.targetType, targetId: shortcut.targetId, key: shortcut.key })),
+      skipDuplicates: true,
     });
-  }
-
-  await deleteUnusedLegacySubMomentTypes();
-
-  for (const shortcut of buildDefaultShortcuts(savedMomentTypes)) {
-    const existing = await prisma.shortcutSetting.findFirst({ where: { ownerId, actionType: shortcut.actionType, targetType: shortcut.targetType, targetId: shortcut.targetId } });
-    if (!existing) await prisma.shortcutSetting.create({ data: { id: `${ownerId}-${shortcut.id}`, ownerId, actionType: shortcut.actionType, targetType: shortcut.targetType, targetId: shortcut.targetId, key: shortcut.key } });
-  }
-
-  globalForStore.databaseDefaultsReadyFor ??= new Set();
-  globalForStore.databaseDefaultsReadyFor.add(ownerId);
-  globalForStore.databaseDefaultsVersion = databaseDefaultsVersion;
+    globalForStore.databaseDefaultsReadyFor?.add(ownerId);
+  });
 }
 
 function mapMatch(match: MatchWithClubs): MatchRecord {
@@ -561,9 +534,8 @@ function hydrateMemoryMoment(store: MemoryStore, moment: MemoryMoment): MomentRe
   };
 }
 
-export async function listSettings(): Promise<SettingsPayload> {
+export async function listSettings(ownerId: string): Promise<SettingsPayload> {
   if (shouldUseDatabase()) {
-    const ownerId = await requireCurrentUserId();
     await ensureDatabaseDefaults(ownerId);
     const [momentTypes, subMomentTypes, shortcuts] = await Promise.all([
       prisma.momentType.findMany({ where: { ownerId }, orderBy: { createdAt: "asc" } }),
@@ -586,10 +558,35 @@ export async function listSettings(): Promise<SettingsPayload> {
   };
 }
 
-export async function listMatches(): Promise<MatchSummary[]> {
+export async function listMatches(ownerId: string, compact = false): Promise<MatchSummary[]> {
   if (shouldUseDatabase()) {
-    const ownerId = await requireCurrentUserId();
     await ensureDatabaseDefaults(ownerId);
+    if (compact) {
+      // The dashboard and reports list never display scoreboard badges. Avoid
+      // loading the same potentially large base64 images for every match.
+      const matches = await prisma.match.findMany({
+        where: { ownerId },
+        omit: { homeClubLogoDataUrl: true, awayClubLogoDataUrl: true },
+        include: {
+          homeClub: { select: { name: true, shortName: true } },
+          awayClub: { select: { name: true, shortName: true } },
+          videos: { orderBy: { updatedAt: "desc" }, take: 1 },
+          analyses: { orderBy: { createdAt: "asc" } },
+          _count: { select: { moments: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+      });
+      return matches.map((match) => {
+        const mappedMatch = mapMatch({
+          ...match,
+          homeClubLogoDataUrl: null,
+          awayClubLogoDataUrl: null,
+          homeClub: match.homeClub ? { ...match.homeClub, logoDataUrl: null } : null,
+          awayClub: match.awayClub ? { ...match.awayClub, logoDataUrl: null } : null,
+        });
+        return { ...mappedMatch, video: match.videos[0] ? mapVideo(match.videos[0]) : null, momentCount: match._count.moments, analyses: match.analyses.map((analysis) => mapMatchAnalysis(analysis, mappedMatch)) };
+      });
+    }
     const matches = await prisma.match.findMany({
       where: { ownerId },
       include: {
@@ -624,9 +621,8 @@ export async function listMatches(): Promise<MatchSummary[]> {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function getMatchDetail(matchId: string): Promise<MatchDetail | null> {
+export async function getMatchDetail(matchId: string, ownerId: string): Promise<MatchDetail | null> {
   if (shouldUseDatabase()) {
-    const ownerId = await requireCurrentUserId();
     await ensureDatabaseDefaults(ownerId);
     const match = await prisma.match.findUnique({
       where: { id: matchId, ownerId },

@@ -4,8 +4,8 @@ import { requireAreaUser } from "@/lib/auth";
 
 export async function GET() {
   try {
-    await requireAreaUser(["settings", "reports", "analysis"]);
-    return ok(await listSettings());
+    const { user } = await requireAreaUser(["settings", "reports", "analysis"]);
+    return ok(await listSettings(user.id));
   } catch (error) {
     return handleRouteError(error);
   }

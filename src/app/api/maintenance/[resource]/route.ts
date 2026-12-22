@@ -1,14 +1,14 @@
 import { prisma } from "@/lib/prisma";
-import { requireAreaUser, requireCurrentUserId } from "@/lib/auth";
+import { requireAreaUser } from "@/lib/auth";
 
 type Resource = "seasons" | "clubs" | "competitions";
 const valid = (value: string): value is Resource => ["seasons", "clubs", "competitions"].includes(value);
 
 export async function GET(_: Request, { params }: { params: Promise<{ resource: string }> }) {
-  await requireAreaUser(["maintenance", "newMatch", "dashboard"]);
+  const { user } = await requireAreaUser(["maintenance", "newMatch", "dashboard"]);
   const { resource } = await params;
   if (!valid(resource)) return Response.json({ error: "Invalid resource." }, { status: 404 });
-  const ownerId = await requireCurrentUserId();
+  const ownerId = user.id;
   if (resource === "seasons") return Response.json(await prisma.season.findMany({ where: { ownerId }, orderBy: { name: "desc" } }));
   if (resource === "clubs") return Response.json(await prisma.club.findMany({ where: { ownerId }, orderBy: { name: "asc" } }));
   const records = await prisma.competition.findMany({ where: { ownerId }, include: { clubs: { where: { ownerId }, select: { id: true } } }, orderBy: { name: "asc" } });
@@ -16,10 +16,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ resource: 
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ resource: string }> }) {
-  await requireAreaUser("maintenance");
+  const { user } = await requireAreaUser("maintenance");
   const { resource } = await params;
   if (!valid(resource)) return Response.json({ error: "Invalid resource." }, { status: 404 });
-  const ownerId = await requireCurrentUserId();
+  const ownerId = user.id;
   const body = await request.json() as { name?: string; shortName?: string; logoDataUrl?: string | null; startDate?: string; endDate?: string; seasonId?: string; clubIds?: string[] };
   const name = body.name?.trim();
   if (!name) return Response.json({ error: "Name is required." }, { status: 400 });

@@ -38,6 +38,8 @@ export function ReportsClient() {
   const exportRequestActiveRef = useRef(false);
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [details, setDetails] = useState<MatchDetail[]>([]);
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [teamFilter, setTeamFilter] = useState("");
@@ -86,17 +88,24 @@ export function ReportsClient() {
   );
 
   useEffect(() => {
-    Promise.all([apiFetch<MatchSummary[]>("/api/matches"), apiFetch<SettingsPayload>("/api/settings")])
+    Promise.all([apiFetch<MatchSummary[]>("/api/matches?view=summary"), apiFetch<SettingsPayload>("/api/settings")])
       .then(([matchRows, settingsData]) => { setMatches(matchRows); setSettings(settingsData); })
       .catch((error: Error) => setNotice(error.message)).finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    if (selectedMatchIds.length === 0) { setDetails([]); return; }
+    if (selectedMatchIds.length === 0) { setDetails([]); setLoadingDetails(false); return; }
+    const alreadyLoaded = new Set(detailsRef.current.map((match) => match.id));
+    const missingIds = selectedMatchIds.filter((id) => !alreadyLoaded.has(id));
+    if (missingIds.length === 0) {
+      setDetails((current) => current.filter((match) => selectedMatchIds.includes(match.id)));
+      setLoadingDetails(false);
+      return;
+    }
     setLoadingDetails(true);
-    Promise.all(selectedMatchIds.map((id) => apiFetch<MatchDetail>(`/api/matches/${id}`)))
-      .then((rows) => { if (!cancelled) setDetails(rows); })
+    Promise.all(missingIds.map((id) => apiFetch<MatchDetail>(`/api/matches/${id}`)))
+      .then((rows) => { if (!cancelled) setDetails((current) => [...current.filter((match) => selectedMatchIds.includes(match.id)), ...rows]); })
       .catch((error: Error) => { if (!cancelled) setNotice(error.message); })
       .finally(() => { if (!cancelled) setLoadingDetails(false); });
     return () => { cancelled = true; };

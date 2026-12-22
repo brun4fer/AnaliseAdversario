@@ -10,9 +10,9 @@ type Context = {
 
 export async function GET(request: Request, context: Context) {
   try {
-    await requireAreaUser(["dashboard", "reports", "analysis"]);
+    const { user } = await requireAreaUser(["dashboard", "reports", "analysis"]);
     const { matchId } = await context.params;
-    const match = await getMatchDetail(matchId);
+    const match = await getMatchDetail(matchId, user.id);
     if (!match) {
       return Response.json({ error: "Match not found." }, { status: 404 });
     }

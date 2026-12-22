@@ -26,10 +26,11 @@ export function MaintenanceClient() {
   const current = tabs.find((tab) => tab.key === resource)!;
 
   async function load() {
+    const recordsRequest = apiFetch<MaintenanceRecord[]>(`/api/maintenance/${resource}`);
     const [records, seasonRecords, clubRecords] = await Promise.all([
-      apiFetch<MaintenanceRecord[]>(`/api/maintenance/${resource}`),
-      apiFetch<MaintenanceRecord[]>("/api/maintenance/seasons"),
-      apiFetch<MaintenanceRecord[]>("/api/maintenance/clubs"),
+      recordsRequest,
+      resource === "seasons" ? recordsRequest : apiFetch<MaintenanceRecord[]>("/api/maintenance/seasons"),
+      resource === "clubs" ? recordsRequest : apiFetch<MaintenanceRecord[]>("/api/maintenance/clubs"),
     ]);
     setItems(records); setSeasons(seasonRecords); setClubs(clubRecords);
   }

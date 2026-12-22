@@ -3,10 +3,10 @@ import { createMatch, listMatches } from "@/lib/data-store";
 import type { CreateMatchInput } from "@/lib/domain";
 import { requireAreaUser } from "@/lib/auth";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    await requireAreaUser(["dashboard", "reports"]);
-    return ok(await listMatches());
+    const { user } = await requireAreaUser(["dashboard", "reports"]);
+    return ok(await listMatches(user.id, new URL(request.url).searchParams.get("view") === "summary"));
   } catch (error) {
     return handleRouteError(error);
   }
